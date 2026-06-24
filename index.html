@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>EduScan — Face Attendance</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Clash+Display:wght@400;600;700&display=swap" rel="stylesheet">
+<!-- face-api.js for in-browser face recognition -->
+<script defer src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+<style>
+:root{
+  --bg:#07090f;
+  --s1:#0d1117;
+  --s2:#161b27;
+  --s3:#1e2535;
+  --accent:#3b82f6;
+  --accent-glow:rgba(59,130,246,.35);
+  --green:#10b981;
+  --green-glow:rgba(16,185,129,.3);
+  --red:#ef4444;
+  --yellow:#f59e0b;
+  --text:#f0f4ff;
+  --muted:#5a6a8a;
+  --border:rgba(59,130,246,.13);
+  --radius:14px;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%;overflow-x:hidden}
+body{background:var(--bg);color:var(--text);font-family:'Clash Display',sans-serif;min-height:100vh}
+
+/* noise grain */
+body::after{content:'';position:fixed;inset:0;background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");pointer-events:none;z-index:0;opacity:.4}
+
+/* header */
+.hdr{position:relative;z-index:10;display:flex;align-items:center;justify-content:space-between;padding:16px 36px;border-bottom:1px solid var(--border);background:rgba(7,9,15,.85);backdrop-filter:blur(12px)}
+.logo{font-size:1.4rem;font-weight:700;letter-spacing:-.5px;color:var(--accent);text-shadow:0 0 24px var(--accent-glow)}
+.logo b{color:var(--text);font-weight:700}
+.hdr-right{display:flex;align-items:center;gap:14px}
+.clock{font-family:'DM Mono',monospace;font-size:.75rem;color:var(--muted)}
+.btn{padding:8px 20px;border-radius:8px;border:none;cursor:pointer;font-family:'Clash Display',sans-serif;font-size:.82rem;font-weight:600;transition:all .2s}
+.btn-outline{background:transparent;border:1px solid var(--border);color:var(--muted)}
+.btn-outline:hover{border-color:var(--accent);color:var(--accent)}
+.btn-accent{background:var(--accent);color:#fff}
+.btn-accent:hover{box-shadow:0 0 20px var(--accent-glow);transform:translateY(-1px)}
+
+/* layout */
+.wrap{position:relative;z-index:1;display:grid;grid-template-columns:1fr 420px;gap:28px;padding:28px 36px;max-width:1400px;margin:0 auto}
+
+/* ── Camera panel ── */
+.cam-panel{background:var(--s1);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
+.cam-header{padding:20px 24px 14px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border)}
+.cam-title{font-size:1.1rem;font-weight:700}
+.cam-sub{font-size:.75rem;color:var(--muted);font-family:'DM Mono',monospace;margin-top:2px}
+.cam-body{padding:20px;display:flex;flex-direction:column;gap:16px}
+
+/* video container */
+.video-wrap{position:relative;border-radius:10px;overflow:hidden;background:#000;aspect-ratio:4/3;border:2px solid var(--border)}
+#videoEl{width:100%;height:100%;object-fit:cover;display:block}
+#overlayCanvas{position:absolute;inset:0;width:100%;height:100%}
+
+/* scan line animation */
+.scan-line{position:absolute;left:0;right:0;height:2px;background:linear-gradient(90deg,transparent,var(--accent),transparent);animation:scanMove 2.5s linear infinite;opacity:0;pointer-events:none;z-index:5}
+.scanning .scan-line{opacity:1}
+@keyframes scanMove{0%{top:10%}100%{top:90%}}
+
+/* corner brackets */
+.cam-corner{position:absolute;width:28px;height:28px;z-index:6;pointer-events:none}
+.cam-corner.tl{top:10px;left:10px;border-top:3px solid var(--accent);border-left:3px solid var(--accent);border-radius:4px 0 0 0}
+.cam-corner.tr{top:10px;right:10px;border-top:3px solid var(--accent);border-right:3px solid var(--accent);border-radius:0 4px 0 0}
+.cam-corner.bl{bottom:10px;left:10px;border-bottom:3px solid var(--accent);border-left:3px solid var(--accent);border-radius:0 0 0 4px}
+.cam-corner.br{bottom:10px;right:10px;border-bottom:3px solid var(--accent);border-right:3px solid var(--accent);border-radius:0 0 4px 0}
+
+/* status pill */
+.status-bar{display:flex;align-items:center;gap:10px;padding:11px 16px;border-radius:8px;font-family:'DM Mono',monospace;font-size:.78rem;transition:all .3s}
+.status-bar.idle{background:rgba(90,106,138,.08);border:1px solid rgba(90,106,138,.15);color:var(--muted)}
+.status-bar.loading{background:rgba(245,158,11,.06);border:1px solid rgba(245,158,11,.2);color:var(--yellow)}
+.status-bar.scanning{background:rgba(59,130,246,.07);border:1px solid rgba(59,130,246,.2);color:var(--accent)}
+.status-bar.match{background:rgba(16,185,129,.07);border:1px solid rgba(16,185,129,.25);color:var(--green)}
+.status-bar.nomatch{background:rgba(239,68,68,.07);border:1px solid rgba(239,68,68,.2);color:var(--red)}
+.status-dot{width:7px;height:7px;border-radius:50%;background:currentColor;flex-shrink:0}
+.status-bar.scanning .status-dot,.status-bar.loading .status-dot{animation:blink 1s infinite}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.3}}
+
+.cam-actions{display:flex;gap:10px}
+.cam-actions .btn{flex:1;padding:12px;font-size:.88rem}
+.btn-green{background:var(--green);color:#fff}
+.btn-green:hover{box-shadow:0 0 18px var(--green-glow)}
+.btn-red{background:var(--red);color:#fff}
+
+/* confidence meter */
+.conf-meter{display:none}
+.conf-meter.show{display:block}
+.conf-label{font-size:.68rem;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted);font-family:'DM Mono',monospace;margin-bottom:6px}
+.conf-track{height:6px;background:var(--s3);border-radius:3px;overflow:hidden}
+.conf-fill{height:100%;border-radius:3px;transition:width .4s,background .4s}
+
+/* session day bar */
+.day-strip{background:var(--s2);border:1px solid var(--border);border-radius:10px;padding:12px 18px;display:flex;align-items:center;justify-content:space-between;margin-bottom:24px}
+.day-dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green);flex-shrink:0;animation:blink 2s infinite}
+.day-info{display:flex;align-items:center;gap:10px}
+.day-txt .lbl{font-size:.62rem;letter-spacing:2px;text-transform:uppercase;color:var(--muted);font-family:'DM Mono',monospace}
+.day-txt .val{font-size:.9rem;font-weight:700}
+
+/* ── ID Card panel ── */
+.card-col{}
+.sec-lbl{font-size:.62rem;letter-spacing:3px;text-transform:uppercase;color:var(--muted);font-family:'DM Mono',monospace;margin-bottom:14px}
+
+.id-card{background:var(--s1);border:1px solid var(--border);border-radius:20px;overflow:hidden;transition:border-color .3s,box-shadow .3s}
+.id-card.lit{border-color:rgba(59,130,246,.5);box-shadow:0 0 40px rgba(59,130,246,.1)}
+.id-card.lit-green{border-color:rgba(16,185,129,.5);box-shadow:0 0 40px rgba(16,185,129,.12)}
+
+.id-top{background:linear-gradient(135deg,#0a1628 0%,#0f1e3a 100%);padding:22px 22px 16px;text-align:center;border-bottom:1px solid var(--border);position:relative}
+.id-top::after{content:'';position:absolute;bottom:-1px;left:0;right:0;height:2px;background:linear-gradient(90deg,transparent,var(--accent),transparent)}
+.id-school-tag{font-size:.6rem;letter-spacing:4px;text-transform:uppercase;color:var(--muted)}
+.id-school-name{font-size:.95rem;font-weight:700;letter-spacing:-.3px}
+
+.id-empty{padding:52px 24px;text-align:center;color:var(--muted)}
+.id-empty-icon{font-size:3rem;opacity:.25;margin-bottom:14px}
+.id-empty-txt{font-size:.82rem;font-family:'DM Mono',monospace;line-height:1.7}
+
+.id-body{padding:22px;display:flex;gap:18px;align-items:flex-start}
+.id-photo-box{flex-shrink:0;width:88px;height:108px;border-radius:10px;background:var(--s2);border:2px solid var(--border);overflow:hidden;display:flex;align-items:center;justify-content:center;font-size:2.2rem}
+.id-photo-box img{width:100%;height:100%;object-fit:cover}
+.id-fields{flex:1;min-width:0}
+.idf{margin-bottom:12px}
+.idf-l{font-size:.58rem;letter-spacing:2px;text-transform:uppercase;color:var(--muted);font-family:'DM Mono',monospace;margin-bottom:2px}
+.idf-v{font-size:.9rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sid-val{font-family:'DM Mono',monospace;color:var(--accent);font-size:1rem;letter-spacing:2px;font-weight:700}
+.badge{display:inline-block;padding:2px 10px;border-radius:100px;font-size:.7rem;font-weight:700}
+.badge-m{background:rgba(59,130,246,.12);color:var(--accent)}
+.badge-f{background:rgba(168,85,247,.12);color:#c084fc}
+.badge-csit{background:rgba(59,130,246,.1);color:var(--accent)}
+.badge-bit{background:rgba(168,85,247,.1);color:#c084fc}
+.badge-bsc{background:rgba(245,158,11,.1);color:var(--yellow)}
+
+.id-foot{padding:14px 22px;background:var(--s2);border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between}
+.att-chip{display:flex;align-items:center;gap:7px;font-size:.8rem;font-weight:600}
+.att-dot{width:7px;height:7px;border-radius:50%}
+.chip-present{color:var(--green)}.chip-present .att-dot{background:var(--green);box-shadow:0 0 6px var(--green)}
+.chip-absent{color:var(--muted)}.chip-absent .att-dot{background:var(--muted)}
+.chip-already{color:var(--yellow)}.chip-already .att-dot{background:var(--yellow)}
+.ts-txt{font-size:.68rem;font-family:'DM Mono',monospace;color:var(--muted)}
+
+/* Match confidence badge on card */
+.conf-badge{display:none;align-items:center;gap:8px;padding:8px 14px;background:var(--s3);border-top:1px solid var(--border)}
+.conf-badge.show{display:flex}
+.conf-pct{font-family:'DM Mono',monospace;font-size:.85rem;font-weight:700}
+.conf-pct.high{color:var(--green)}
+.conf-pct.mid{color:var(--yellow)}
+.conf-pct.low{color:var(--red)}
+
+/* Today log */
+.log-box{margin-top:22px;background:var(--s1);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
+.log-hdr{padding:14px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between}
+.log-title{font-size:.85rem;font-weight:700}
+.log-pill{background:rgba(59,130,246,.1);color:var(--accent);padding:3px 10px;border-radius:100px;font-size:.72rem;font-family:'DM Mono',monospace;font-weight:700}
+.log-list{max-height:220px;overflow-y:auto;padding:6px 0}
+.log-list::-webkit-scrollbar{width:3px}
+.log-list::-webkit-scrollbar-thumb{background:var(--border);border-radius:2px}
+.log-row{display:flex;align-items:center;gap:12px;padding:8px 18px;transition:background .15s}
+.log-row:hover{background:rgba(255,255,255,.02)}
+.log-av{width:32px;height:32px;border-radius:7px;overflow:hidden;background:var(--s3);display:flex;align-items:center;justify-content:center;font-size:.75rem;font-weight:800;color:var(--accent);flex-shrink:0}
+.log-av img{width:100%;height:100%;object-fit:cover}
+.log-name{font-size:.83rem;font-weight:600;flex:1}
+.log-sid{font-family:'DM Mono',monospace;font-size:.68rem;color:var(--muted)}
+.log-time{font-family:'DM Mono',monospace;font-size:.68rem;color:var(--green)}
+.log-empty{padding:22px;text-align:center;font-size:.78rem;font-family:'DM Mono',monospace;color:var(--muted)}
+
+/* models loading overlay */
+#modelsOverlay{position:fixed;inset:0;background:rgba(7,9,15,.92);z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;backdrop-filter:blur(6px)}
+.mo-spinner{width:48px;height:48px;border:3px solid var(--border);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.mo-title{font-size:1.1rem;font-weight:700;color:var(--text)}
+.mo-sub{font-size:.78rem;font-family:'DM Mono',monospace;color:var(--muted)}
+.mo-bar-wrap{width:260px;height:4px;background:var(--s3);border-radius:2px;overflow:hidden}
+.mo-bar{height:100%;background:var(--accent);border-radius:2px;transition:width .4s;width:0}
+
+/* modal */
+.modal-ov{position:fixed;inset:0;background:rgba(0,0,0,.7);backdrop-filter:blur(4px);z-index:1000;display:none;align-items:center;justify-content:center}
+.modal-ov.open{display:flex}
+.modal{background:var(--s1);border:1px solid var(--border);border-radius:16px;padding:30px;width:90%;max-width:400px;box-shadow:0 20px 60px rgba(0,0,0,.5);animation:mIn .2s ease}
+@keyframes mIn{from{opacity:0;transform:translateY(-16px) scale(.97)}to{opacity:1;transform:none}}
+.modal-title{font-size:1.1rem;font-weight:700;margin-bottom:6px}
+.modal-sub{font-size:.8rem;color:var(--muted);font-family:'DM Mono',monospace;margin-bottom:18px;line-height:1.6}
+.modal-acts{display:flex;gap:10px;margin-top:18px}
+.modal-acts .btn{flex:1;padding:11px}
+
+/* toast */
+#toast{position:fixed;bottom:28px;right:28px;z-index:2000;display:flex;flex-direction:column;gap:8px}
+.ti{padding:12px 18px;border-radius:10px;font-size:.8rem;font-weight:600;font-family:'DM Mono',monospace;display:flex;align-items:center;gap:9px;animation:tIn .3s ease;max-width:300px;box-shadow:0 8px 24px rgba(0,0,0,.3)}
+@keyframes tIn{from{opacity:0;transform:translateX(18px)}to{opacity:1;transform:none}}
+.ti-s{background:#0a2016;border:1px solid var(--green);color:var(--green)}
+.ti-e{background:#1f0a0a;border:1px solid var(--red);color:var(--red)}
+.ti-i{background:#0a1020;border:1px solid var(--accent);color:var(--accent)}
+.ti-w{background:#1f160a;border:1px solid var(--yellow);color:var(--yellow)}
+
+@media(max-width:960px){
+  .wrap{grid-template-columns:1fr;padding:16px}
+  .hdr{padding:14px 18px}
+}
+</style>
+</head>
+<body>
+
+<!-- Models loading overlay -->
+<div id="modelsOverlay">
+  <div class="mo-spinner"></div>
+  <div class="mo-title">Loading Face Recognition</div>
+  <div class="mo-sub" id="moSub">Initializing neural network models…</div>
+  <div class="mo-bar-wrap"><div class="mo-bar" id="moBar"></div></div>
+</div>
+
+<header class="hdr">
+  <div class="logo">Edu<b>Scan</b> <span style="font-size:.65rem;font-family:'DM Mono',monospace;color:var(--muted);margin-left:8px;letter-spacing:2px;">FACE ATTENDANCE</span></div>
+  <div class="hdr-right">
+    <span class="clock" id="clock">—</span>
+    <a href="admin.php"><button class="btn btn-outline">Admin Panel →</button></a>
+  </div>
+</header>
+
+<div class="wrap">
+  <!-- Camera Column -->
+  <div>
+    <div class="day-strip">
+      <div class="day-info">
+        <div class="day-dot"></div>
+        <div class="day-txt">
+          <div class="lbl">Active Session</div>
+          <div class="val" id="activeDayLabel">Loading…</div>
+        </div>
+      </div>
+      <span style="font-size:.72rem;font-family:'DM Mono',monospace;color:var(--muted)" id="presentCount">— present</span>
+    </div>
+
+    <div class="cam-panel">
+      <div class="cam-header">
+        <div>
+          <div class="cam-title">Face Recognition Scanner</div>
+          <div class="cam-sub">Look directly at the camera · Good lighting required</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <div id="faceCountBadge" style="display:none;background:rgba(59,130,246,.1);color:var(--accent);padding:4px 12px;border-radius:100px;font-size:.72rem;font-family:'DM Mono',monospace;font-weight:700"></div>
+        </div>
+      </div>
+      <div class="cam-body">
+        <div class="video-wrap" id="videoWrap">
+          <video id="videoEl" autoplay muted playsinline></video>
+          <canvas id="overlayCanvas"></canvas>
+          <div class="scan-line" id="scanLine"></div>
+          <div class="cam-corner tl"></div>
+          <div class="cam-corner tr"></div>
+          <div class="cam-corner bl"></div>
+          <div class="cam-corner br"></div>
+        </div>
+
+        <div class="status-bar idle" id="statusBar">
+          <div class="status-dot"></div>
+          <span id="statusTxt">Click Start to activate camera</span>
+        </div>
+
+        <div class="conf-meter" id="confMeter">
+          <div class="conf-label">Match Confidence</div>
+          <div class="conf-track"><div class="conf-fill" id="confFill" style="width:0%;background:var(--accent)"></div></div>
+        </div>
+
+        <div class="cam-actions">
+          <button class="btn btn-accent" id="startBtn" onclick="startCamera()">▶ Start Camera</button>
+          <button class="btn btn-red" id="stopBtn" onclick="stopCamera()" style="display:none">⬛ Stop</button>
+          <button class="btn btn-green" id="scanBtn" onclick="captureFace()" style="display:none">📸 Capture & Match</button>
+          <button class="btn btn-outline" id="nextBtn" onclick="resetForNext()" style="display:none">↺ Next Student</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Today log -->
+    <div class="log-box">
+      <div class="log-hdr">
+        <span class="log-title">Today's Attendance Log</span>
+        <span class="log-pill" id="logCount">0</span>
+      </div>
+      <div class="log-list" id="logList">
+        <div class="log-empty">No attendance recorded yet today</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ID Card Column -->
+  <div class="card-col">
+    <p class="sec-lbl">Student Identity Card</p>
+    <div class="id-card" id="idCard">
+      <div class="id-top">
+        <div class="id-school-tag">Student ID Card</div>
+        <div class="id-school-name">EduScan Institute</div>
+      </div>
+      <div id="idEmpty" class="id-empty">
+        <div class="id-empty-icon">👤</div>
+        <div class="id-empty-txt">Start camera and capture a face<br>to identify the student</div>
+      </div>
+      <div id="idContent" style="display:none">
+        <div class="id-body">
+          <div class="id-photo-box" id="idPhotoBox">👤</div>
+          <div class="id-fields">
+            <div class="idf"><div class="idf-l">Student ID</div><div class="idf-v sid-val" id="dSid">—</div></div>
+            <div class="idf"><div class="idf-l">Full Name</div><div class="idf-v" id="dName">—</div></div>
+            <div class="idf"><div class="idf-l">Course</div><div class="idf-v" id="dCourse">—</div></div>
+            <div class="idf"><div class="idf-l">Semester</div><div class="idf-v" id="dSem">—</div></div>
+            <div class="idf"><div class="idf-l">Gender</div><div class="idf-v" id="dGender">—</div></div>
+          </div>
+        </div>
+        <div class="conf-badge" id="confBadge">
+          <span style="font-size:.7rem;color:var(--muted);font-family:'DM Mono',monospace;flex:1">Match Confidence</span>
+          <span class="conf-pct" id="confPct">—</span>
+        </div>
+        <div class="id-foot">
+          <div class="att-chip" id="attChip"><div class="att-dot"></div><span>—</span></div>
+          <div class="ts-txt" id="attTs">—</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Already marked modal -->
+<div class="modal-ov" id="alreadyModal">
+  <div class="modal">
+    <div class="modal-title" style="color:var(--yellow)">⚠ Already Marked Present</div>
+    <div class="modal-sub" id="alreadyTxt">This student was already marked today.</div>
+    <div class="modal-acts">
+      <button class="btn btn-outline" onclick="closeModal('alreadyModal');resetForNext()">Next Student</button>
+      <button class="btn btn-accent" onclick="closeModal('alreadyModal')">OK</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+// ─── globals ───
+const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model/';
+let cameraStream  = null;
+let isCapturing   = false;
+let modelsLoaded  = false;
+let knownFaces    = [];   // [{sid, name, descriptor, photo, course, semester, gender}]
+let todayLog      = [];
+
+const video   = document.getElementById('videoEl');
+const overlay = document.getElementById('overlayCanvas');
+const ctx     = overlay.getContext('2d');
+
+// ─── Clock ───
+function tick() {
+  const n = new Date();
+  document.getElementById('clock').textContent =
+    n.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'}) + '  ' +
+    n.toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+}
+setInterval(tick,1000); tick();
+
+// ─── Load face-api models ───
+async function loadModels() {
+  const overlay = document.getElementById('modelsOverlay');
+  const bar     = document.getElementById('moBar');
+  const sub     = document.getElementById('moSub');
+
+  const steps = [
+    {label:'Loading SSD MobileNet…',      fn: () => faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL)},
+    {label:'Loading Face Landmark model…', fn: () => faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL)},
+    {label:'Loading Face Recognition…',   fn: () => faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)},
+  ];
+
+  for (let i = 0; i < steps.length; i++) {
+    sub.textContent = steps[i].label;
+    bar.style.width = ((i / steps.length) * 90) + '%';
+    try { await steps[i].fn(); } catch(e) { console.error(e); }
+  }
+
+  bar.style.width = '100%';
+  sub.textContent = 'Loading student face data…';
+  await loadKnownFaces();
+  sub.textContent = 'Ready!';
+  await loadActiveDay();
+  await loadTodayLog();
+  setTimeout(() => overlay.style.display = 'none', 600);
+  modelsLoaded = true;
+}
+
+// ─── Load known faces from PHP/MySQL ───
+async function loadKnownFaces() {
+  try {
+    const res  = await fetch('php/get_face_descriptors.php');
+    const data = await res.json();
+    if (!data.success) { knownFaces = []; return; }
+
+    knownFaces = [];
+    for (const s of data.students) {
+      if (!s.photo) continue;
+      try {
+        // Load photo as image element
+        const img = await loadImage('uploads/faces/' + s.photo);
+        const detection = await faceapi
+          .detectSingleFace(img, new faceapi.SsdMobilenetv1Options({minConfidence:0.4}))
+          .withFaceLandmarks()
+          .withFaceDescriptor();
+        if (detection) {
+          knownFaces.push({
+            sid:        s.sid,
+            name:       s.name,
+            course:     s.course,
+            semester:   s.semester,
+            gender:     s.gender,
+            age:        s.age,
+            photo:      s.photo,
+            descriptor: detection.descriptor
+          });
+        }
+      } catch(e) { /* skip bad photo */ }
+    }
+    document.getElementById('moSub').textContent = `${knownFaces.length} student faces loaded`;
+  } catch(e) {
+    console.warn('Could not load known faces:', e);
+    knownFaces = [];
+  }
+}
+
+function loadImage(src) {
+  return new Promise((res, rej) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload  = () => res(img);
+    img.onerror = () => rej(new Error('Image load failed: ' + src));
+    img.src = src;
+  });
+}
+
+// ─── Active day ───
+async function loadActiveDay() {
+  try {
+    const r = await fetch('php/get_active_day.php');
+    const d = await r.json();
+    document.getElementById('activeDayLabel').textContent =
+      d.success ? d.label : 'No active session — start one in Admin';
+  } catch {
+    document.getElementById('activeDayLabel').textContent =
+      new Date().toLocaleDateString('en-US',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
+  }
+}
+
+// ─── Today log ───
+async function loadTodayLog() {
+  try {
+    const r = await fetch('php/get_today_log.php');
+    const d = await r.json();
+    if (d.success) { todayLog = d.records || []; renderLog(); updatePresentCount(); }
+  } catch {}
+}
+
+function renderLog() {
+  const list = document.getElementById('logList');
+  document.getElementById('logCount').textContent = todayLog.length;
+  if (!todayLog.length) { list.innerHTML = '<div class="log-empty">No attendance recorded yet today</div>'; return; }
+  list.innerHTML = todayLog.map(r => `
+    <div class="log-row">
+      <div class="log-av">
+        ${r.photo ? `<img src="uploads/faces/${r.photo}" onerror="this.parentElement.textContent='${r.name.charAt(0)}'">` : r.name.charAt(0)}
+      </div>
+      <span class="log-name">${r.name}</span>
+      <span class="log-sid">${r.sid}</span>
+      <span class="log-time">${r.time}</span>
+    </div>`).join('');
+}
+
+function updatePresentCount() {
+  document.getElementById('presentCount').textContent = todayLog.length + ' present';
+}
+
+// ─── Camera ───
+async function startCamera() {
+  if (!modelsLoaded) { showToast('w','Models still loading, please wait…'); return; }
+  try {
+    cameraStream = await navigator.mediaDevices.getUserMedia({
+      video: { width:{ideal:640}, height:{ideal:480}, facingMode:'user' }
+    });
+    video.srcObject = cameraStream;
+    await video.play();
+
+    // Sync canvas size
+    video.addEventListener('loadedmetadata', () => {
+      overlay.width  = video.videoWidth;
+      overlay.height = video.videoHeight;
+    });
+
+    setStatus('scanning','Camera active — position face in frame');
+    document.getElementById('videoWrap').classList.add('scanning');
+    document.getElementById('startBtn').style.display = 'none';
+    document.getElementById('stopBtn').style.display  = '';
+    document.getElementById('scanBtn').style.display  = '';
+    document.getElementById('nextBtn').style.display  = 'none';
+
+    // Live face detection loop
+    startDetectionLoop();
+  } catch(err) {
+    setStatus('nomatch','Camera error: ' + err.message);
+    showToast('e', 'Camera not accessible. Check permissions.');
+  }
+}
+
+let detectionLoop = null;
+function startDetectionLoop() {
+  detectionLoop = setInterval(async () => {
+    if (!video.srcObject || isCapturing) return;
+    try {
+      const det = await faceapi.detectAllFaces(
+        video,
+        new faceapi.SsdMobilenetv1Options({minConfidence:0.5})
+      );
+      ctx.clearRect(0, 0, overlay.width, overlay.height);
+      const scaleX = overlay.width  / video.videoWidth;
+      const scaleY = overlay.height / video.videoHeight;
+
+      if (det.length > 0) {
+        document.getElementById('faceCountBadge').style.display = '';
+        document.getElementById('faceCountBadge').textContent   = det.length + ' face' + (det.length>1?'s':'') + ' detected';
+        det.forEach(d => {
+          const b = d.box;
+          ctx.strokeStyle = '#3b82f6';
+          ctx.lineWidth   = 2;
+          ctx.strokeRect(b.x*scaleX, b.y*scaleY, b.width*scaleX, b.height*scaleY);
+        });
+        setStatus('scanning', det.length + ' face(s) detected — click Capture to identify');
+      } else {
+        document.getElementById('faceCountBadge').style.display = 'none';
+        setStatus('scanning', 'No face detected — adjust position or lighting');
+      }
+    } catch {}
+  }, 400);
+}
+
+function stopCamera() {
+  clearInterval(detectionLoop);
+  if (cameraStream) { cameraStream.getTracks().forEach(t => t.stop()); cameraStream = null; }
+  video.srcObject = null;
+  ctx.clearRect(0, 0, overlay.width, overlay.height);
+  document.getElementById('videoWrap').classList.remove('scanning');
+  document.getElementById('startBtn').style.display = '';
+  document.getElementById('stopBtn').style.display  = 'none';
+  document.getElementById('scanBtn').style.display  = 'none';
+  document.getElementById('nextBtn').style.display  = 'none';
+  document.getElementById('faceCountBadge').style.display = 'none';
+  setStatus('idle', 'Camera stopped');
+}
+
+// ─── Capture & Match ───
+async function captureFace() {
+  if (isCapturing) return;
+  if (knownFaces.length === 0) {
+    showToast('w','No student faces registered. Add students with photos in Admin.');
+    return;
+  }
+
+  isCapturing = true;
+  clearInterval(detectionLoop);
+  setStatus('loading', 'Analyzing face…');
+  document.getElementById('scanBtn').disabled = true;
+  document.getElementById('confMeter').classList.add('show');
+
+  try {
+    const detection = await faceapi
+      .detectSingleFace(video, new faceapi.SsdMobilenetv1Options({minConfidence:0.4}))
+      .withFaceLandmarks()
+      .withFaceDescriptor();
+
+    if (!detection) {
+      setStatus('nomatch', 'No face detected — reposition and try again');
+      showToast('e', 'No face detected in frame');
+      isCapturing = false;
+      document.getElementById('scanBtn').disabled = false;
+      document.getElementById('confMeter').classList.remove('show');
+      startDetectionLoop();
+      return;
+    }
+
+    // Draw match box
+    ctx.clearRect(0, 0, overlay.width, overlay.height);
+    const scaleX = overlay.width  / video.videoWidth;
+    const scaleY = overlay.height / video.videoHeight;
+    const b = detection.detection.box;
+    ctx.strokeStyle = '#10b981';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(b.x*scaleX, b.y*scaleY, b.width*scaleX, b.height*scaleY);
+
+    // Match against known faces
+    const matcher = new faceapi.FaceMatcher(
+      knownFaces.map(f => new faceapi.LabeledFaceDescriptors(f.sid, [f.descriptor])),
+      0.55   // distance threshold — lower = stricter
+    );
+    const result   = matcher.findBestMatch(detection.descriptor);
+    const distance = result.distance;
+    const confidence = Math.max(0, Math.min(100, Math.round((1 - distance) * 100)));
+
+    // Animate confidence bar
+    const fill = document.getElementById('confFill');
+    fill.style.width      = confidence + '%';
+    fill.style.background = confidence >= 70 ? 'var(--green)' : confidence >= 50 ? 'var(--yellow)' : 'var(--red)';
+
+    if (result.label === 'unknown' || confidence < 45) {
+      setStatus('nomatch', `No match found (confidence: ${confidence}%)`);
+      showToast('e', 'Face not recognized — not in database');
+      document.getElementById('confBadge').classList.add('show');
+      document.getElementById('confPct').textContent = confidence + '%';
+      document.getElementById('confPct').className = 'conf-pct low';
+      isCapturing = false;
+      document.getElementById('scanBtn').disabled = false;
+      document.getElementById('nextBtn').style.display = '';
+      return;
+    }
+
+    // Found a match
+    const matched = knownFaces.find(f => f.sid === result.label);
+    await processAttendance(matched, confidence);
+
+  } catch(err) {
+    console.error(err);
+    setStatus('nomatch', 'Recognition error — try again');
+    showToast('e', 'Face recognition error');
+    isCapturing = false;
+    document.getElementById('scanBtn').disabled = false;
+    startDetectionLoop();
+  }
+}
+
+// ─── Mark attendance via AJAX ───
+async function processAttendance(student, confidence) {
+  const fd = new FormData();
+  fd.append('sid', student.sid);
+
+  try {
+    const res  = await fetch('php/scan_attendance.php', { method:'POST', body:fd });
+    const data = await res.json();
+
+    document.getElementById('nextBtn').style.display = '';
+    document.getElementById('scanBtn').style.display = 'none';
+
+    showStudentCard(student, confidence);
+
+    if (data.success) {
+      setStatus('match', `✓ ${student.name} marked present`);
+      showToast('s', `✓ ${student.name} marked present`);
+      showAttChip('present');
+      todayLog.unshift({ name:student.name, sid:student.sid, time:data.time, photo:student.photo });
+      renderLog(); updatePresentCount();
+
+    } else if (data.already) {
+      setStatus('nomatch', `Already marked: ${student.name} at ${data.time}`);
+      document.getElementById('alreadyTxt').textContent =
+        `${student.name} (${student.sid}) was already marked present today at ${data.time}.`;
+      openModal('alreadyModal');
+      showAttChip('already');
+
+    } else {
+      setStatus('nomatch', data.message || 'Error marking attendance');
+      showToast('e', data.message || 'Error');
+      showAttChip('absent');
+    }
+  } catch {
+    // Fallback demo
+    showStudentCard(student, confidence);
+    setStatus('match', `[DEMO] ${student.name} — PHP not connected`);
+    showToast('i', 'Demo mode: PHP backend not connected');
+    showAttChip('present');
+    document.getElementById('nextBtn').style.display = '';
+    document.getElementById('scanBtn').style.display = 'none';
+  }
+
+  isCapturing = false;
+}
+
+// ─── Render ID card ───
+function showStudentCard(s, confidence) {
+  document.getElementById('idEmpty').style.display   = 'none';
+  document.getElementById('idContent').style.display = '';
+
+  const card = document.getElementById('idCard');
+  card.classList.remove('lit','lit-green');
+  card.classList.add(confidence >= 70 ? 'lit-green' : 'lit');
+
+  document.getElementById('dSid').textContent  = s.sid;
+  document.getElementById('dName').textContent = s.name;
+  document.getElementById('dSem').textContent  = 'Semester ' + s.semester;
+
+  const courseClass = s.course.toLowerCase();
+  document.getElementById('dCourse').innerHTML =
+    `<span class="badge badge-${courseClass}">${s.course}</span>`;
+  const gClass = (s.gender||'').toLowerCase() === 'female' ? 'f' : 'm';
+  document.getElementById('dGender').innerHTML =
+    `<span class="badge badge-${gClass}">${s.gender}</span>`;
+
+  // Photo
+  const photoBox = document.getElementById('idPhotoBox');
+  photoBox.innerHTML = s.photo
+    ? `<img src="uploads/faces/${s.photo}" onerror="this.parentElement.textContent='👤'">`
+    : '👤';
+
+  // Confidence badge
+  const cb = document.getElementById('confBadge');
+  cb.classList.add('show');
+  const cp = document.getElementById('confPct');
+  cp.textContent = confidence + '%';
+  cp.className   = 'conf-pct ' + (confidence>=70?'high':confidence>=50?'mid':'low');
+
+  document.getElementById('attTs').textContent =
+    new Date().toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+}
+
+function showAttChip(type) {
+  const chip = document.getElementById('attChip');
+  const map  = {
+    present: ['chip-present','Present Today'],
+    absent:  ['chip-absent','Absent'],
+    already: ['chip-already','Already Marked'],
+  };
+  const [cls, lbl] = map[type] || map.absent;
+  chip.className = 'att-chip ' + cls;
+  chip.innerHTML = `<div class="att-dot"></div><span>${lbl}</span>`;
+}
+
+function resetForNext() {
+  isCapturing = false;
+  document.getElementById('idEmpty').style.display   = '';
+  document.getElementById('idContent').style.display = 'none';
+  document.getElementById('idCard').className = 'id-card';
+  document.getElementById('confBadge').classList.remove('show');
+  document.getElementById('confMeter').classList.remove('show');
+  document.getElementById('nextBtn').style.display = 'none';
+  document.getElementById('scanBtn').style.display = '';
+  document.getElementById('scanBtn').disabled      = false;
+  ctx.clearRect(0, 0, overlay.width, overlay.height);
+  startDetectionLoop();
+  setStatus('scanning','Ready — position next student\'s face');
+}
+
+// ─── Helpers ───
+function setStatus(type, msg) {
+  const el = document.getElementById('statusBar');
+  el.className = 'status-bar ' + type;
+  document.getElementById('statusTxt').textContent = msg;
+}
+
+function openModal(id)  { document.getElementById(id).classList.add('open'); }
+function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+
+function showToast(type, msg) {
+  const t = document.getElementById('toast');
+  const d = document.createElement('div');
+  const cls = {s:'ti-s',e:'ti-e',i:'ti-i',w:'ti-w'};
+  const ico  = {s:'✓',e:'✕',i:'ℹ',w:'⚠'};
+  d.className = `ti ${cls[type]||'ti-i'}`;
+  d.innerHTML = `<span>${ico[type]||'•'}</span>${msg}`;
+  t.appendChild(d);
+  setTimeout(()=>d.remove(), 4500);
+}
+
+setInterval(loadTodayLog, 30000);
+
+// Boot
+window.addEventListener('load', loadModels);
+</script>
+</body>
+</html>

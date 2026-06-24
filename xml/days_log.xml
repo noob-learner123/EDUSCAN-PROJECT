@@ -1,0 +1,27 @@
+<?xml version="1.0"?>
+<days>
+  <day>
+    <id>1</id>
+    <day_number>1</day_number>
+    <date>2026-04-22</date>
+    <col_name>day_20260422_1</col_name>
+    <active>0</active>
+    <created_at>2026-04-22 16:25:00</created_at>
+  </day>
+  <day>
+    <id>2</id>
+    <day_number>2</day_number>
+    <date>2026-04-23</date>
+    <col_name>day_20260423_2</col_name>
+    <active>0</active>
+    <created_at>2026-04-23 19:50:48</created_at>
+  </day>
+  <day>
+    <id>3</id>
+    <day_number>3</day_number>
+    <date>2026-05-05</date>
+    <col_name>day_20260505_3</col_name>
+    <active>1</active>
+    <created_at>2026-05-05 07:11:27</created_at>
+  </day>
+</days>

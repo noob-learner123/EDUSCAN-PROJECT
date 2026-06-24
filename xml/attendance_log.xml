@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<log>
+  <record>
+    <sid>S10706</sid>
+    <day_id>2</day_id>
+    <col_name>day_20260423_2</col_name>
+    <scanned_at>2026-04-23 16:10:40</scanned_at>
+  </record>
+  <record>
+    <sid>S65530</sid>
+    <day_id>2</day_id>
+    <col_name>day_20260423_2</col_name>
+    <scanned_at>2026-04-23 16:11:20</scanned_at>
+  </record>
+  <record>
+    <sid>S42673</sid>
+    <day_id>2</day_id>
+    <col_name>day_20260423_2</col_name>
+    <scanned_at>2026-04-23 16:12:33</scanned_at>
+  </record>
+</log>
